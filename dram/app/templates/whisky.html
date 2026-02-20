@@ -64,7 +64,11 @@
     <h5 class="card-title">{{ whisky.distillery }} {{ whisky.edition }}</h5>
     <img class="container" src="{{ url_for('static', filename='/whisky_images/'+whisky.plot) }}">
     <a href="/update/{{ whisky.id }}" class="btn btn-primary">Update</a>
-      <a href="/delete/{{ whisky.id }}" class="btn btn-danger">Delete</a>
+    <form method="POST" action="/delete/{{ whisky.id }}" style="display:inline;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-danger"
+              onclick="return confirm('Delete this whisky?')">Delete</button>
+    </form>
   </div>
 </div>
 {% endblock %}

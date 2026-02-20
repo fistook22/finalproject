@@ -1,8 +1,11 @@
 import os
 
+import matplotlib
+matplotlib.use('Agg')  # non-interactive backend — required on PythonAnywhere
 import matplotlib.pyplot as plt
 from flask import redirect, render_template, url_for
 from flask_login import login_user, login_required, logout_user, current_user
+from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
@@ -23,12 +26,11 @@ def login():
 
     if form.validate_on_submit():
         user = User.query.filter_by(username=form.username.data).first()
-        if user:
-            if check_password_hash(user.password, form.password.data):
-                login_user(user, remember=form.remember.data)
-                return redirect(url_for('history'))
+        if user and check_password_hash(user.password, form.password.data):
+            login_user(user, remember=form.remember.data)
+            return redirect(url_for('history'))
 
-        return '<h1>Invalid username or password</h1>'
+        return render_template('login.html', form=form, error='Invalid username or password')
 
     return render_template('login.html', form=form)
 
@@ -38,7 +40,8 @@ def signup():
     form = RegisterForm()
 
     if form.validate_on_submit():
-        hashed_password = generate_password_hash(form.password.data, method='sha256')
+        # pbkdf2:sha256 is the correct explicit method for Werkzeug 2.3+
+        hashed_password = generate_password_hash(form.password.data, method='pbkdf2:sha256')
         new_user = User(username=form.username.data, email=form.email.data, password=hashed_password,
                         country=form.country.data, gender=form.gender.data)
         db.session.add(new_user)
@@ -62,7 +65,7 @@ def whisky(whisky_id):
     return render_template('whisky.html', whisky=whisky_page)
 
 
-@app.route('/delete/<whisky_id>', methods=['GET', 'POST'])
+@app.route('/delete/<whisky_id>', methods=['POST'])
 @login_required
 def delete(whisky_id):
     whisky_delete = Whisky.query.filter_by(id=whisky_id).first()
@@ -71,8 +74,9 @@ def delete(whisky_id):
         db.session.delete(whisky_delete)
         db.session.commit()
         return redirect(url_for('history'))
-    except:
-        return "failed to delete"
+    except SQLAlchemyError:
+        db.session.rollback()
+        return redirect(url_for('history'))
 
 
 @app.route('/update/<whisky_id>', methods=['GET', 'POST'])
@@ -100,20 +104,10 @@ def allowed_file(filename):
 @login_required
 def taste():
     form = Taste()
-    user = User.query.filter_by(id=current_user.get_id())
-    whisky_count = Whisky.query.count()
+    user = User.query.filter_by(id=current_user.get_id()).first()
 
-    def get_country():
-        for column in user:
-            return column.country
-
-    user_country = get_country()
-
-    def get_gender():
-        for column in user:
-            return column.gender
-
-    user_gender = get_gender()
+    user_country = user.country if user else None
+    user_gender = user.gender if user else None
 
     if form.validate_on_submit():
         i = form.image.data
@@ -132,13 +126,12 @@ def taste():
         sizes = list(size_label_without_zero.values())
 
         fig1, ax1 = plt.subplots()
+        ax1.pie(sizes, labels=labels, autopct='%1.1f%%', startangle=90, labeldistance=1.1)
+        ax1.axis('equal')
 
-        ax1.pie(sizes, labels=labels, autopct='%1.1f%%',
-                startangle=90, labeldistance=1.1)
-
-        ax1.axis('equal')  # Equal aspect ratio ensures that pie is drawn as a circle.
-
-        plt.savefig('app/static/whisky_images/' + 'whisky_plot' + str(Whisky.query.count() + 1) + '.jpg')  # .show()
+        plot_filename = 'whisky_plot' + str(Whisky.query.count() + 1) + '.jpg'
+        plt.savefig(os.path.join(app.config['UPLOAD_FOLDER'], plot_filename))
+        plt.close(fig1)
 
         new_whisky = Whisky(distillery=form.distillery.data, edition=form.edition.data, color=form.color.data,
                             smokey=form.smokey.data, peaty=form.peaty.data, spicy=form.spicy.data,
@@ -147,7 +140,7 @@ def taste():
                             red_fruit=form.red_fruit.data,
                             feinty=form.feinty.data, floral=form.floral.data, winey=form.winey.data, oak=form.oak.data,
                             cereal=form.cereal.data, chocolate=form.chocolate.data, finish=form.finish.data,
-                            image=i.filename, plot='whisky_plot' + str(Whisky.query.count() + 1) + '.jpg',
+                            image=image, plot=plot_filename,
                             description=form.description.data, user_id=current_user.get_id(),
                             user_country=user_country, user_gender=user_gender)
         db.session.add(new_whisky)
